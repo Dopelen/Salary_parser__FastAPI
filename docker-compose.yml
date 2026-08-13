@@ -1,0 +1,54 @@
+# Имя проекта задано явно, чтобы не зависеть от названия папки.
+name: salary-parser
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:-vacancies}
+      MYSQL_USER: ${DB_USER:-user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-password}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-rootpassword}
+    ports:
+      # Внешний порт настраиваемый: на машине разработчика часто уже стоит
+      # своя MySQL, и жёсткое "3306:3306" не даёт стеку подняться.
+      # Приложению это безразлично - внутри сети оно ходит на mysql:3306.
+      - "${DB_EXPOSED_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    # MySQL поднимается заметно дольше приложения. Без healthcheck приложение
+    # стартовало бы раньше базы и падало на create_all.
+    #
+    # Хост именно 127.0.0.1, а не localhost. Localhost внутри контейнера ведёт
+    # к unix-сокету, а во время инициализации MySQL поднимает временный сервер
+    # с отключённой сетью: по сокету он уже отвечает, по TCP - ещё нет.
+    # С "localhost" проверка проходила раньше времени, приложение стартовало
+    # и падало с "Can't connect to MySQL server on 'mysql'".
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p${DB_ROOT_PASSWORD:-rootpassword}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  app:
+    build: .
+    # Переменные задаются здесь, а не через env_file: в .env хосты указаны
+    # для запуска с машины (localhost), а внутри сети нужно имя сервиса.
+    environment:
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-vacancies}
+      DB_USER: ${DB_USER:-user}
+      DB_PASSWORD: ${DB_PASSWORD:-password}
+      SQL_ECHO: ${SQL_ECHO:-false}
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      SCHEDULER_INTERVAL_HOURS: ${SCHEDULER_INTERVAL_HOURS:-1}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+volumes:
+  mysql_data:
